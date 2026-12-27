@@ -215,13 +215,13 @@ export function App(): JSX.Element {
   }
 
   const startAnalysis = async () => {
-    if (!inputPath || !roi || !media) return
+    if (!inputPath || !media) return
     setJobError(null)
     try {
       const configOverrides = config
         ? mergeOverrides(savedSettings?.configOverrides ?? {}, overridesFor(config))
         : undefined
-      await window.clipHunter.startJob({ inputPath, roi, configOverrides })
+      await window.clipHunter.startJob({ inputPath, roi: roi ?? undefined, configOverrides })
     } catch (err) {
       setJobError(userError(err, 'Nie udało się rozpocząć analizy.'))
       setRunning(false)
@@ -239,7 +239,7 @@ export function App(): JSX.Element {
     }
   }
 
-  const canStart = !!inputPath && !!roi && !!media && !!config && !probing && !running
+  const canStart = !!inputPath && !!media && !!config && !probing && !running
 
   const updateConfig = (section: keyof SettingsView, field: string, value: number | boolean) => {
     setConfig((current) => current && {
@@ -289,7 +289,8 @@ export function App(): JSX.Element {
       />
 
       <section className="card">
-        <h2>2. Pokaż, gdzie na ekranie jest wynik</h2>
+        <h2>2. Obszar wyniku (opcjonalnie)</h2>
+        <p className="hint">{roi ? "Użyjemy zaznaczonego obszaru. Usuń zaznaczenie, aby włączyć automatyczne wyszukiwanie." : "Aplikacja sama poszuka wyniku. Jeśli go nie znajdzie, wyszuka ciekawe momenty na podstawie dźwięku."}</p>
         <div className="row">
           <label className="frame-time">
             Moment nagrania do podglądu (sekundy):

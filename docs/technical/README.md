@@ -43,3 +43,28 @@ Najważniejsze katalogi:
 
 Szczegółowe decyzje i historia zmian są w [JOURNAL.md](../../JOURNAL.md), a
 oryginalne wymagania produktu w [prd.md](../../prd.md).
+
+## Weryfikacja wykrywania zdarzeń
+
+Plik `example.truth.json` zawiera siedem czasów bramek podanych w sekundach
+od początku nagrania. Plik wideo `example.webm` pozostaje lokalny. Aby ocenić
+wykrywanie wraz z automatycznym wyszukiwaniem wyniku, umieść oba pliki w
+katalogu projektu i wykonaj poniższe polecenie.
+
+```bash
+npm run benchmark -- --dir . --output output/benchmark --no-vertical
+```
+
+Opcja `--no-vertical` pomija czasochłonne tworzenie klipów pionowych.
+Skrypt dopasowuje każdą bramkę najwyżej raz z tolerancją 10 sekund. Sprawdza,
+czy w oknie klipu mieści się czas podany w opisie meczu. Pole
+`interestingMoments` w raporcie zawiera czasy kandydatów w kolejności sugerowanej do ręcznej oceny.
+Lista bramek nie opisuje innych akcji, więc nie służy do obliczania ich
+precyzji. Analizator nie odczytuje plików z adnotacjami.
+
+Bez parametru `--roi` aplikacja sprawdza górną i dolną część obrazu w pięciu
+momentach nagrania. Wymaga zgodnych odczytów w co najmniej trzech z nich.
+Jeżeli grafika zmienia położenie lub jest rzadko widoczna, warto podać
+`--roi` ręcznie. Bez czytelnego wyniku aplikacja wykorzystuje sam dźwięk.
+Ustawienie `clips.create_clips_for_unknown` steruje eksportem takich akcji,
+a ich lista jest zawsze zapisywana w pliku `events.json`.

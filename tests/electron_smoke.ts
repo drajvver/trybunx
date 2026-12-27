@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { makeSyntheticMatch } from '../scripts/make_synthetic_match'
 
 const ROOT = resolve(__dirname, '..')
-const VIDEO = resolve(ROOT, 'tests/fixtures/synthetic_match.mp4')
+const VIDEO = resolve(ROOT, 'tests/fixtures/synthetic_match_v2.mp4')
 
 async function main(): Promise<void> {
   await makeSyntheticMatch(VIDEO)
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
       return !!image && image.complete && image.naturalWidth > 0
     })
     console.log('ok: wybór nagrania, metadane i rzeczywista klatka')
+    if (await page.locator('button.primary').isDisabled()) throw new Error('Analiza wymaga ręcznego wskazania wyniku')
     // Keyboard-only ROI editing, then verify saving/resetting config preserves it.
     await page.getByRole('button', { name: 'Dodaj zaznaczenie', exact: true }).focus()
     await page.keyboard.press('Enter')

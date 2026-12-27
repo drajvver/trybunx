@@ -85,8 +85,11 @@ class NeuralScoreReader:
         self.provider = "coreml" if wants_coreml else "cpu"
         params: dict[str, Any] = {
             "EngineConfig.onnxruntime.use_coreml": wants_coreml,
+            "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
         }
         self.engine = RapidOCR(params=params)
+        self.score_template: tuple[np.ndarray, np.ndarray] | None = None
         self.score_crops: list[tuple[float, float, float, float]] = []
         self.reads_since_detection = 0
         self.calibrated_failures = 0
@@ -187,6 +190,16 @@ class NeuralScoreReader:
 
     def read_image(self, image: np.ndarray, max_score: int) -> NeuralScoreRead:
         """Read an already-decoded BGR frame (the streaming fast path)."""
+        if self.score_template is not None:
+            template, stable = self.score_template
+            patch = cv2.resize(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (48, 24),
+                               interpolation=cv2.INTER_AREA)
+            if np.abs(template - patch)[stable].mean() > 45:
+                return self._failed_calibrated_read(time.perf_counter(), [])
+        # Tight manual regions often contain only the score line. The text
+        # detector can miss isolated zeros, so try recognition directly first.
+        if not self.score_crops and image.shape[1] <= image.shape[0] * 3:
+            self.score_crops = [(0, 0, 1, 1)]
         previous_crops = self.score_crops
         calibrated = self._recognize_calibrated_crops(image, max_score)
         if calibrated is not None:

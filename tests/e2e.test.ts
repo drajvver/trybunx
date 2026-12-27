@@ -12,8 +12,8 @@ import { makeSyntheticMatch } from '../scripts/make_synthetic_match'
 
 const ROOT = resolve(__dirname, '..')
 const FIXTURES = resolve(ROOT, 'tests', 'fixtures')
-const VIDEO = resolve(FIXTURES, 'synthetic_match.mp4')
-const TRUTH = resolve(FIXTURES, 'synthetic_match.truth.json')
+const VIDEO = resolve(FIXTURES, 'synthetic_match_v2.mp4')
+const TRUTH = resolve(FIXTURES, 'synthetic_match_v2.truth.json')
 const OUTPUT = resolve(FIXTURES, 'e2e_output')
 
 // Scoreboard box spans roughly (16,16)-(316,80); ROI with margin, normalized.

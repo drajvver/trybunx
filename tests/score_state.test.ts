@@ -135,3 +135,11 @@ describe('score state machine (PRD 14)', () => {
     expect(result.changes[0].to).toEqual({ home: 2, away: 1 })
   })
 })
+
+it('resynchronizes after a persistent score gap without inventing skipped goals', () => {
+  const reads = [0, 1, 2, 20, 21, 22, 30, 31, 32].map(t => ok(t, t >= 30 ? 3 : 2, 0))
+  const { changes } = detectScoreChanges(reads, CFG, { initialBaseline: { home: 0, away: 0 } })
+  expect(changes.map(c => [c.validation, c.from.home, c.to.home])).toEqual([
+    ['suspicious', 0, 2], ['valid', 2, 3]
+  ])
+})

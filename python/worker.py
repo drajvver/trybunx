@@ -27,6 +27,7 @@ import numpy as np
 import pytesseract
 
 from ocr.change_detection import FrameChangeDetector
+from ocr.discovery import discover
 from ocr.engine import read_score
 from ocr.neural import NeuralScoreReader
 from track.ball import BallModelError, track_ball_video
@@ -457,7 +458,9 @@ def op_ocr_batch(params: dict) -> dict:
     return {"samples": samples}
 
 
+
 OPS = {
+    "discover_scoreboard": lambda p: {"roi": discover(p, get_neural_reader(p["provider"]))},
     "ping": op_ping,
     "ensure_ball_model": op_ensure_ball_model,
     "ocr_batch": op_ocr_batch,

@@ -30,8 +30,11 @@ class BallTracker:
 
     def __init__(self, model_path: str) -> None:
         try:
+            options = ort.SessionOptions()
+            options.intra_op_num_threads = 2
+            options.inter_op_num_threads = 1
             self.session = ort.InferenceSession(
-                model_path, providers=["CPUExecutionProvider"]
+                model_path, sess_options=options, providers=["CPUExecutionProvider"]
             )
         except Exception as exc:
             raise BallModelError(f"could not load ball model {model_path}: {exc}") from exc
@@ -460,6 +463,7 @@ def track_ball_video(
     try:
         assert process.stdout is not None
         index = 0
+        previous_frame = None
         while True:
             raw = _read_exact(process.stdout, frame_bytes)
             if not raw:
@@ -473,15 +477,19 @@ def track_ball_video(
             # One full-frame pass finds people. Small-ball detection runs on
             # overlapping tiles so the ball is not reduced to a few pixels.
             infer_start = time.perf_counter()
-            predicted = tracker.predict(image)
-            balls = tracker.detect_ball_tiles(image, min_confidence)
-            persons = [
-                {**d, "kind": "person"}
-                for d in tracker.detect_from(
-                    predicted, image.shape, BallTracker.PERSON_CLASS,
-                    person_confidence, person_iou,
-                )
-            ]
+            # Repeated frames need the same detections, but still advance
+            # the temporal tracking state and produce their own timestamps.
+            if raw != previous_frame:
+                previous_frame = raw
+                predicted = tracker.predict(image)
+                balls = tracker.detect_ball_tiles(image, min_confidence)
+                persons = [
+                    {**d, "kind": "person"}
+                    for d in tracker.detect_from(
+                        predicted, image.shape, BallTracker.PERSON_CLASS,
+                        person_confidence, person_iou,
+                    )
+                ]
             inference_seconds += time.perf_counter() - infer_start
             cluster = cluster_persons(
                 persons, cluster_top_k, cluster_padding,

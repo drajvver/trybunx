@@ -36,12 +36,13 @@ const DB_FLOOR = 1e-7 // ~ -140 dBFS guard
 function rmsDb(samples: Int16Array | Float64Array, from: number, to: number): number {
   let sum = 0
   for (let i = from; i < to; i++) sum += samples[i] * samples[i]
-  const rms = Math.sqrt(sum / Math.max(1, to - from))
+  const rms = Math.sqrt(sum / Math.max(1, to - from)) / 32768
   return 20 * Math.log10(Math.max(rms, DB_FLOOR))
 }
 
 export interface AudioAnalysis {
   windows: AudioWindow[]
+  timingWindows: AudioWindow[]
   events: AudioEvent[]
 }
 
@@ -73,37 +74,45 @@ export function analyzePcm(
     const timestamp = (from / cfg.sample_rate)
 
     const baselineFrom = Math.max(0, w - baselineWindows)
-    let baselineDb: number
-    if (baselineFrom >= w) {
-      baselineDb = db
-    } else {
-      // Baseline = average RMS (in linear domain) over the previous N windows.
-      let sum = 0
-      let count = 0
-      for (let b = baselineFrom; b < w; b++) {
-        const bDb = windows[b].rmsDb
-        sum += Math.pow(10, bDb / 20)
-        count++
-      }
-      baselineDb = 20 * Math.log10(Math.max(sum / Math.max(1, count), DB_FLOOR))
-    }
-
+    // A rolling median resists short peaks. Keep silence from making
+    // the first audible sample look like a huge crowd reaction.
+    const history = windows.slice(baselineFrom, w).map(v => v.rmsDb).sort((a,b) => a-b)
+    const baselineDb = Math.max(cfg.silence_floor_db, history[Math.floor(history.length / 2)] ?? db)
     const deltaDb = db - baselineDb
     windows.push({ timestamp, rms: Math.pow(10, db / 20), rmsDb: db, baselineDb, deltaDb })
 
-    const enoughBaseline = w >= Math.max(2, Math.ceil(baselineWindows / 5))
-    if (
-      enoughBaseline &&
-      deltaDb >= cfg.spike_threshold_db &&
-      db >= cfg.silence_floor_db &&
-      w - lastSpikeWindow > cooldownWindows
-    ) {
-      lastSpikeWindow = w
-      events.push({ type: 'audio_spike', timestamp, deltaDb, rmsDb: db })
-    }
   }
 
-  return { windows, events }
+  // Use the recording's loud passages as a second reference. Commentary
+  // resuming after dead air should not qualify on relative gain alone.
+  const levels = windows.map(v => v.rmsDb).sort((a,b) => a-b)
+  const loud = levels[Math.floor(levels.length * 0.95)] ?? cfg.silence_floor_db
+  const typical = levels[Math.floor(levels.length * 0.5)] ?? cfg.silence_floor_db
+  // Require sustained energy around the onset, ignoring isolated clicks.
+  const span = Math.max(1, Math.ceil(600 / cfg.rms_window_ms))
+  const required = Math.max(1, Math.ceil(400 / cfg.rms_window_ms))
+  for (let w = Math.max(2, Math.ceil(baselineWindows / 5)); w < windows.length; w++) {
+    const { timestamp, deltaDb, rmsDb } = windows[w]
+    if (w - lastSpikeWindow <= cooldownWindows || deltaDb < cfg.spike_threshold_db ||
+        rmsDb < cfg.silence_floor_db) continue
+    const sustained = windows.slice(w, w + span).filter(v =>
+      v.rmsDb >= cfg.silence_floor_db && v.deltaDb >= cfg.spike_threshold_db * 0.75)
+    if (sustained.length < required) continue
+    const energy = windows.slice(w, w + span).reduce((sum, v) => sum + v.rms, 0) / span
+    if (20 * Math.log10(energy) < loud - 1) continue
+    lastSpikeWindow = w
+    events.push({ type: 'audio_spike', timestamp, deltaDb, rmsDb })
+  }
+  // Smooth the timing signal independently of the stricter highlight gate.
+  // The median over a second rejects pops even in an otherwise quiet mix.
+  const length = Math.max(1, Math.round(1000 / cfg.rms_window_ms))
+  const timingWindows = windows.map((v, i) => {
+    const group = windows.slice(i, i + length).sort((a,b) => a.rmsDb - b.rmsDb)
+    const median = group[Math.floor((group.length - 1) / 2)]
+    const baselineDb = Math.max(cfg.silence_floor_db, Math.min(typical, v.baselineDb))
+    return { ...median, timestamp: v.timestamp, baselineDb, deltaDb: median.rmsDb - baselineDb }
+  })
+  return { windows, events, timingWindows }
 }
 
 /** Parse a RIFF/WAVE file and return the 16-bit PCM samples. */

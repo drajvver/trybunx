@@ -1,16 +1,17 @@
 # TrybunaTV AI Clip Hunter
 
 TrybunaTV AI Clip Hunter pomaga szybko znaleźć bramki i najciekawsze momenty
-w gotowym nagraniu meczu piłkarskiego. Wybierasz nagranie, zaznaczasz wynik na
-ekranie, a aplikacja tworzy gotowe klipy.
+w gotowym nagraniu meczu piłkarskiego. Wybierasz nagranie, a aplikacja wyszukuje wynik na
+ekranie i tworzy klipy.
 
 Nie musisz znać się na montażu ani ustawieniach technicznych.
 
 ## Jak używać aplikacji
 
 1. Otwórz aplikację i wybierz nagranie meczu.
-2. W sekcji **Obszar wyniku** ustaw czas, w którym wynik jest widoczny, a potem
-   zaznacz go prostokątem na klatce nagrania.
+2. Pozostaw **Obszar wyniku** bez zaznaczenia, aby aplikacja sama odnalazła
+   wynik. Możesz też wskazać go ręcznie. Aby wrócić do automatycznego
+   wyszukiwania, wybierz **Usuń zaznaczenie**.
 3. Wybierz **Rozpocznij analizę** i poczekaj na zakończenie.
 4. W sekcji **Wyniki** zobaczysz znalezione bramki oraz interesujące momenty.
    Kliknij nazwę klipu, aby odnaleźć go w folderze.
@@ -41,8 +42,11 @@ znaleźć głośne, emocjonujące fragmenty na podstawie reakcji trybun i
 komentarza.
 
 Jeżeli chcesz tworzyć klipy także dla takich momentów, otwórz
-**Opcjonalne ustawienia** i zaznacz **Twórz klipy dla interesujących momentów
-wykrytych wyłącznie przez dźwięk**.
+**Opcjonalne ustawienia** i zaznacz **Twórz także klipy z głośnych reakcji, nawet bez zmiany wyniku**.
+
+Jeżeli wynik jest nieczytelny lub go brakuje, aplikacja nadal wyszukuje
+reakcje w ścieżce dźwiękowej. Takie momenty nie są oznaczane jako bramki.
+Aplikacja mierzy natężenie dźwięku, bez rozpoznawania słów komentatora.
 
 ## Gdy wynik nie jest wykrywany
 

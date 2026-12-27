@@ -130,6 +130,7 @@ export function ResultsPanel(props: { result: AnalysisResult | null }): JSX.Elem
       {analysis.degraded.length > 0 && (
         <div className="warn-banner" role="status">
           Gotowe. Zwróć uwagę na poniższe informacje.
+          {analysis.degraded.includes('scoreboard_unavailable') && ' Nie udało się ustalić wyniku. Aby wykryć bramki, zaznacz ręcznie obszar wyniku i ponów analizę.'}
           {analysis.degraded.some((item) => item.startsWith('vertical_failed:')) && ' Nie udało się utworzyć części klipów pionowych.'}
           {analysis.degraded.some((item) => item.startsWith('clip_failed:')) && ' Nie udało się utworzyć części klipów poziomych.'}
           {analysis.degraded.some((item) => item.startsWith('audio_analysis')) && ' Dźwięk nie został wykorzystany. Bramki wyszukano po zmianach wyniku na ekranie.'}
@@ -143,6 +144,7 @@ export function ResultsPanel(props: { result: AnalysisResult | null }): JSX.Elem
           <dt>Sprawdzone obrazy z wynikiem</dt><dd>{analysis.ocr_samples}</dd>
           <dt>Obrazy, na których odczytano wynik</dt><dd>{analysis.ocr_ok_samples}</dd>
           <dt>Wykryte bramki</dt><dd>{analysis.goal_events_created}</dd>
+          <dt>Ciekawe momenty</dt><dd>{analysis.interesting_events_created ?? 0}</dd>
           <dt>Gotowe klipy poziome</dt><dd>{analysis.clips_created}</dd>
           <dt>Gotowe klipy pionowe</dt><dd>{analysis.vertical_clips_created ?? 0}</dd>
         </dl>
@@ -177,6 +179,7 @@ export function ResultsPanel(props: { result: AnalysisResult | null }): JSX.Elem
                 </td>
                 <td>{(e.confidence * 100).toFixed(0)}%</td>
                 <td className="signals">
+                  {e.interest_rank && e.interest_rank <= 5 && <span className="tag">Warto obejrzeć · {e.interest_rank}. miejsce</span>}
                   {e.signals.score_change && <span className="tag">zmiana wyniku</span>}
                   {e.signals.audio_spike && (
                     <span className="tag">głośna reakcja</span>

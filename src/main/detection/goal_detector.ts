@@ -25,7 +25,10 @@ export function estimateEventTime(
   silenceFloorDb = -55
 ): EventTiming {
   const lookbackStart = Math.max(0, changeTime - cfg.audio_lookback_seconds)
-  const inWindow = windows.filter((w) => w.timestamp >= lookbackStart && w.timestamp <= changeTime)
+  const inWindow = windows.filter((w) =>
+    w.deltaDb >= cfg.strong_spike_threshold_db && w.rmsDb >= silenceFloorDb &&
+    w.timestamp >= lookbackStart && w.timestamp <= changeTime
+  )
 
   const fallbackTime = Math.max(0, Math.min(changeTime - cfg.fallback_offset_seconds, durationSeconds))
 
@@ -42,14 +45,10 @@ export function estimateEventTime(
 
   // Prefer the onset of the excitement (the goal moment) over a marginally
   // louder window deeper into the roar: take the earliest window within 1 dB
-  // of the strongest one.
+  // of the strongest one, within the same six-second reaction.
   const onsetThreshold = metric(best) - 1.0
-  const onset = inWindow.find((w) => metric(w) >= onsetThreshold) ?? best
-  const isStrong = onset.deltaDb >= cfg.strong_spike_threshold_db && onset.rmsDb >= silenceFloorDb
+  const onset = inWindow.find((w) => w.timestamp >= best.timestamp - 6 && metric(w) >= onsetThreshold) ?? best
   const peak = { timestamp: onset.timestamp, deltaDb: onset.deltaDb, rmsDb: onset.rmsDb }
 
-  if (!isStrong) {
-    return { eventTime: fallbackTime, peak, usedFallback: true }
-  }
   return { eventTime: onset.timestamp, peak, usedFallback: false }
 }

@@ -47,3 +47,11 @@ describe('signal clustering (PRD 19)', () => {
     expect(signals.map((s) => s.type)).toEqual(['audio_spike', 'score_change'])
   })
 })
+
+it('never promotes an unresolved multi-goal jump to a goal', () => {
+  const signals = collectSignals({
+    scoreChanges: [{ from: { home: 0, away: 0 }, to: { home: 3, away: 0 }, changeTime: 50, validation: 'suspicious' }],
+    audioEvents: []
+  })
+  expect(classifyCluster(clusterSignals(signals, 8)[0], DEFAULT_CONFIG)).toBeNull()
+})

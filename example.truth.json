@@ -1,0 +1,11 @@
+{
+  "events": [
+    { "type": "GOAL", "timestamp": 1317 },
+    { "type": "GOAL", "timestamp": 1757 },
+    { "type": "GOAL", "timestamp": 4877 },
+    { "type": "GOAL", "timestamp": 5366, "penalty": true },
+    { "type": "GOAL", "timestamp": 5525 },
+    { "type": "GOAL", "timestamp": 5760 },
+    { "type": "GOAL", "timestamp": 6578 }
+  ]
+}

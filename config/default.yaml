@@ -34,7 +34,7 @@ audio:
   silence_floor_db: -55          # ignore spikes below this absolute level
 
 goal_detection:
-  audio_lookback_seconds: 12     # search audio this far before a score change
+  audio_lookback_seconds: 45     # search audio this far before a score change
   fallback_offset_seconds: 4     # event_time = change_time - offset when no peak
   dedup_seconds: 20              # dedup window for identical transitions
   peak_metric: rms               # rms | delta - metric for strongest peak
@@ -49,7 +49,7 @@ clips:
   goal_pre_roll_seconds: 25
   goal_post_roll_seconds: 10
   max_clip_seconds: 35
-  create_clips_for_unknown: false # UNKNOWN_INTERESTING events get no clips in v0.1
+  create_clips_for_unknown: false # export audio-only highlights when enabled
   encoding: reencode              # reencode = accurate cuts (preferred); copy = fast
   video_crf: 23
   video_preset: veryfast

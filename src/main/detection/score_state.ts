@@ -56,7 +56,7 @@ export function detectScoreChanges(
   cfg: ScoreStateConfig,
   options: { initialBaseline?: Score | null } = {}
 ): ScoreDetectionResult {
-  const sorted = samples.filter((s) => s.ok && s.score).sort((a, b) => a.timestamp - b.timestamp)
+  const sorted = samples.filter((s) => s.ok && !s.reused && s.score).sort((a, b) => a.timestamp - b.timestamp)
   const changes: ScoreChange[] = []
   const rejected: RejectedTransition[] = []
 
@@ -64,6 +64,7 @@ export function detectScoreChanges(
   let baselineTime: number | null = options.initialBaseline ? (sorted[0]?.timestamp ?? null) : null
   let current: Score | null = baseline
   let recent: RecentRead[] = []
+  let provisional: RecentRead | null = null
 
   const countInWindow = (score: Score): number =>
     recent.reduce((n, r) => (sameScore(r.score, score) ? n + 1 : n), 0)
@@ -72,6 +73,7 @@ export function detectScoreChanges(
     const score = sample.score!
     const t = sample.timestamp
 
+    if (provisional && !sameScore(provisional.score, score)) provisional = null
     // Keep only reads inside the confirmation window.
     recent = recent.filter((r) => t - r.timestamp <= cfg.confirmation_window_seconds)
     recent.push({ timestamp: t, score })
@@ -97,6 +99,16 @@ export function detectScoreChanges(
       const firstSeen = recent.find((r) => sameScore(r.score, score))!.timestamp
       if (!current) continue
       const validation = validateTransition(current, score)
+      // A repeated, independent burst long after a jump can establish a
+      // new reference for future goals. It cannot prove the skipped goals.
+      if (validation === 'suspicious' && provisional) {
+        if (firstSeen - provisional.timestamp >= Math.max(15, cfg.confirmation_window_seconds * 2)) {
+          current = score
+          provisional = null
+        }
+        recent = []
+        continue
+      }
       if (validation === 'valid' || validation === 'suspicious') {
         changes.push({
           from: current,
@@ -106,7 +118,8 @@ export function detectScoreChanges(
           validation,
           refined: false
         })
-        current = score
+        if (validation === 'valid') current = score
+        else provisional = { score, timestamp: firstSeen }
       } else {
         rejected.push({
           from: current,

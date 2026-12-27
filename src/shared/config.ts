@@ -138,7 +138,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     silence_floor_db: -55
   },
   goal_detection: {
-    audio_lookback_seconds: 12,
+    audio_lookback_seconds: 45,
     fallback_offset_seconds: 4,
     dedup_seconds: 20,
     peak_metric: 'rms',
@@ -260,6 +260,7 @@ function validateConfig(cfg: AppConfig): void {
   validateShape(cfg, DEFAULT_CONFIG, 'konfiguracja')
   for (const value of [cfg.clips.goal_pre_roll_seconds, cfg.clips.goal_post_roll_seconds,
     cfg.audio.baseline_seconds, cfg.audio.spike_cooldown_seconds,
+    cfg.analysis.event_window_seconds, cfg.analysis.fine_scan_margin_seconds,
     cfg.goal_detection.audio_lookback_seconds, cfg.goal_detection.fallback_offset_seconds,
     cfg.goal_detection.dedup_seconds]) {
     if (value < 0) throw new Error('Czasy w ustawieniach nie mogą być ujemne.')
@@ -270,7 +271,13 @@ function validateConfig(cfg: AppConfig): void {
   if (!['auto', 'videotoolbox', 'software'].includes(cfg.analysis.decode_acceleration)) {
     throw new Error('analysis.decode_acceleration musi być "auto", "videotoolbox" lub "software"')
   }
-  if (cfg.ocr.confirmation_reads < 2) throw new Error('ocr.confirmation_reads musi być >= 2')
+  if (!Number.isInteger(cfg.ocr.confirmation_reads) || cfg.ocr.confirmation_reads < 2) {
+    throw new Error('ocr.confirmation_reads musi być liczbą całkowitą co najmniej 2')
+  }
+  const interval = Math.max(cfg.analysis.ocr_interval_ms, cfg.analysis.fine_ocr_interval_ms)
+  if (interval * (cfg.ocr.confirmation_reads - 1) > cfg.ocr.confirmation_window_seconds * 1000) {
+    throw new Error('Czasy odczytu nie pozwalają potwierdzić wyniku. Zwiększ czas na potwierdzenie.')
+  }
   if (cfg.ocr.engine !== 'neural' && cfg.ocr.engine !== 'tesseract') {
     throw new Error('ocr.engine musi być "neural" lub "tesseract"')
   }

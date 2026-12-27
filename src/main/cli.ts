@@ -14,7 +14,7 @@ import { Roi } from '../shared/contracts'
 function parseRoi(spec: string): Roi {
   const parts = spec.split(',').map(Number)
   if (parts.length !== 4 || parts.some((n) => isNaN(n))) {
-    throw new Error('--roi must be "x,y,width,height" in normalized 0..1 coordinates')
+    throw new Error('Podaj --roi w formacie „x,y,szerokość,wysokość” jako liczby od 0 do 1.')
   }
   return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] }
 }
@@ -34,21 +34,21 @@ async function main(): Promise<number> {
     strict: true
   })
 
-  if (values.help || !values.input || !values.roi) {
-    console.log(`TrybunaTV AI Clip Hunter - headless analysis runner
+  if (values.help || !values.input) {
+    console.log(`TrybunaTV AI Clip Hunter
 
-Usage:
-  npm run analyze -- --input match.mp4 --roi "0.04,0.03,0.18,0.08" [options]
+Użycie:
+  npm run analyze -- --input mecz.webm [--roi "0.04,0.03,0.18,0.08"] [opcje]
 
-Options:
-  --input         path to the VOD file (required)
-  --roi           scoreboard ROI, normalized "x,y,width,height" (required)
-  --config        path to config YAML (default: config/default.yaml)
-  --user-config   additional user config YAML merged on top
-  --output        output root directory (default: config output.dir)
-  --name          explicit run directory name
-  --keep-temp     keep temporary frame/audio artifacts for debugging
-  --help          show this help
+Opcje:
+  --input         ścieżka do nagrania (wymagana)
+  --roi           obszar wyniku w skali 0–1 (domyślnie wyszukiwany automatycznie)
+  --config        plik ustawień YAML (domyślnie config/default.yaml)
+  --user-config   dodatkowy plik ustawień YAML
+  --output        folder wyników
+  --name          nazwa folderu tej analizy
+  --keep-temp     zachowaj pliki tymczasowe
+  --help          wyświetl pomoc
 `)
     return values.help ? 0 : 2
   }
@@ -60,12 +60,16 @@ Options:
     userConfigPath: values['user-config'] ? resolve(values['user-config']) : undefined
   })
 
+  const labels: Record<StageName, string> = {
+    prepare: 'Przygotowanie', scoreboard_scan: 'Odczyt wyniku', audio_analysis: 'Analiza dźwięku',
+    build_events: 'Wyszukiwanie zdarzeń', generate_clips: 'Tworzenie klipów', write_outputs: 'Zapis wyników'
+  }
   const stageProgress = new Map<StageName, number>()
   let currentStage: StageName | null = null
 
   const result = await runAnalysis({
     inputPath: resolve(values.input),
-    roi: parseRoi(values.roi),
+    roi: values.roi ? parseRoi(values.roi) : undefined,
     config: cfg,
     outputRoot: values.output ? resolve(values.output) : undefined,
     runName: values.name,
@@ -75,35 +79,38 @@ Options:
       if (status === 'running') {
         if (currentStage !== stage) {
           currentStage = stage
-          console.log(`\n=== ${stage} ===`)
+          console.log(`\n=== ${labels[stage]} ===`)
         }
         const pct = Math.floor((stageProgress.get(stage) ?? 0) * 100)
-        process.stdout.write(`\r${stage}: ${pct}%   `)
+        process.stdout.write(`\r${labels[stage]}: ${pct}%   `)
       } else if (status === 'complete') {
-        process.stdout.write(`\r${stage}: done      \n`)
+        process.stdout.write(`\r${labels[stage]}: gotowe      \n`)
       } else if (status === 'failed') {
-        process.stdout.write(`\r${stage}: FAILED    \n`)
+        process.stdout.write(`\r${labels[stage]}: błąd    \n`)
       } else if (status === 'skipped') {
-        process.stdout.write(`\r${stage}: skipped   \n`)
+        process.stdout.write(`\r${labels[stage]}: pominięto   \n`)
       }
     }
   })
 
-  console.log(`\nDetected events: ${result.events.length}`)
+  console.log(`\nWykryte zdarzenia: ${result.events.length}`)
+  if (result.analysis.degraded.includes('scoreboard_unavailable')) {
+    console.warn('Nie udało się odczytać wyniku. Analiza opiera się na dźwięku. Możesz wskazać obszar wyniku opcją --roi.')
+  }
   for (const e of result.events) {
     console.log(
-      `  ${e.id} ${e.type} t=${e.event_time.toFixed(2)}s ` +
-        `score ${e.score_before} -> ${e.score_after} conf=${e.confidence}` +
-        (e.clip ? ` clip=${e.clip.path}` : ' (no clip)')
+      `  ${e.type === 'GOAL' ? 'Bramka' : 'Ciekawy moment'} t=${e.event_time.toFixed(2)}s ` +
+        `wynik ${e.score_before ?? '–'} → ${e.score_after ?? '–'}, pewność ${e.confidence}` +
+        (e.clip ? ` klip=${e.clip.path}` : ' (bez klipu)')
     )
   }
-  console.log(`Output: ${result.analysis.output_dir}`)
+  console.log(`Wyniki: ${result.analysis.output_dir}`)
   return 0
 }
 
 main()
   .then((code) => process.exit(code))
   .catch((err) => {
-    console.error(`\nAnalysis failed: ${err.message}`)
+    console.error(`\nAnaliza nie powiodła się: ${err.message}`)
     process.exit(1)
   })

@@ -30,7 +30,7 @@ const api = {
   getFrameImage: (path: string, timestamp: number): Promise<FrameImage | null> =>
     ipcRenderer.invoke('media:frame', path, timestamp),
 
-  startJob: (params: { inputPath: string; roi: Roi; configOverrides?: Record<string, unknown> }) =>
+  startJob: (params: { inputPath: string; roi?: Roi; configOverrides?: Record<string, unknown> }) =>
     ipcRenderer.invoke('job:start', params),
   cancelJob: () => ipcRenderer.invoke('job:cancel'),
   getCurrentJob: () => ipcRenderer.invoke('job:current'),

@@ -20,3 +20,8 @@ python/track/models/*.pt
 
 .windows-build/
 release-artifacts/
+
+/example.webm
+:memory:.ses
+tests/fixtures/synthetic_match_v2*.mp4
+tests/fixtures/synthetic_match_v2.truth.json

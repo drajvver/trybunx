@@ -6,7 +6,6 @@ import {
   AudioWindow,
   DetectionSignal,
   DetectedEvent,
-  EventSignals,
   OCRSample,
   Roi,
   ScoreChange,
@@ -22,6 +21,7 @@ import { detectScoreChanges } from '../detection/score_state'
 import { collectSignals, classifyCluster, clusterSignals } from '../detection/event_aggregator'
 import { estimateEventTime } from '../detection/goal_detector'
 import { dedupeGoalEvents } from '../detection/dedup'
+import { rankHighlights } from '../detection/highlights'
 import { generateClips } from '../clips/generator'
 import { AnalysisLogger } from './logger'
 
@@ -104,13 +104,7 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
     throw new AnalysisError(`Input file does not exist: ${inputPath}`, 'prepare')
   }
 
-  const roi = opts.roi ? sanitizeRoi(opts.roi) : undefined
-  if (!roi) {
-    throw new AnalysisError(
-      'No valid scoreboard ROI configured. Define the scoreboard region before analyzing.',
-      'prepare'
-    )
-  }
+  let roi = opts.roi ? sanitizeRoi(opts.roi) ?? undefined : undefined
 
   // ---- output layout (PRD section 7) ------------------------------------
   const base = basename(inputPath).replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_')
@@ -132,6 +126,8 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
   let media
   let ocrSamples: OCRSample[] = []
   let audioWindows: AudioWindow[] = []
+  let rawWindows: AudioWindow[] = []
+  let baselineTime: number | null = null
   let audioEvents: Array<{ timestamp: number; deltaDb: number }> = []
   let events: DetectedEvent[] = []
   let fineScanWindows = 0
@@ -168,43 +164,55 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
     })
     try {
       await worker.start(signal)
+      if (!roi) {
+        const discovered = await worker.request<{ roi: Roi | null }>('discover_scoreboard', {
+          input_path: inputPath, ffmpeg_path: resolveBinary('ffmpeg'),
+          duration: media.durationSeconds, provider: cfg.ocr.provider
+        }, { timeoutMs: 300000 })
+        if (discovered.roi) roi = sanitizeRoi(discovered.roi) ?? undefined
+      }
+      if (!roi) throw new Error('Nie znaleziono obszaru wyniku.')
+      const intervalMs = cfg.analysis.ocr_interval_ms
+      logger.log(`Streaming scoreboard frames every ${intervalMs}ms (ROI ${JSON.stringify(roi)})`)
+      const coarse = await ocrVideoFrames({
+        worker,
+        inputPath,
+        start: 0,
+        end: media.durationSeconds,
+        intervalMs,
+        roi,
+        videoWidth: media.width,
+        videoHeight: media.height,
+        cfg,
+        signal,
+        onProgress: (done, total) => stage('scoreboard_scan', 'running', done / total)
+      })
+      ocrSamples = coarse.samples
+      videoDecoder = coarse.decoder
+      hardwareDecodeFallback = coarse.hardwareDecodeFallback
+      logger.log(
+        `Streamed ${ocrSamples.length} frames: neural=${coarse.inferredFrames}, ` +
+          `reused=${coarse.reusedFrames}, decoder=${videoDecoder}` +
+          (hardwareDecodeFallback ? ' (hardware fallback)' : '')
+      )
+      logger.log(`OCR complete: ${ocrSamples.filter((s) => s.ok).length}/${ocrSamples.length} readable samples`)
+      const ocrProviders = countValues(ocrSamples.map((s) => s.provider ?? 'unknown'))
+      const ocrEngines = countValues(ocrSamples.map((s) => s.engine ?? 'unknown'))
+      const ocrInferenceSeconds = ocrSamples.reduce((sum, s) => sum + (s.inference_seconds ?? 0), 0)
+      logger.log(
+        `OCR backend: engines=${JSON.stringify(ocrEngines)}, providers=${JSON.stringify(ocrProviders)}, ` +
+          `inference=${ocrInferenceSeconds.toFixed(2)}s`
+      )
+      for (const s of ocrSamples) {
+        if (s.ok) logger.log(`OCR ${scoreToString(s.score!)} (conf=${s.confidence.toFixed(2)})`, s.timestamp)
+      }
+      baselineTime = detectScoreChanges(ocrSamples, cfg.ocr).baselineTime
+      if (baselineTime === null) degraded.push('scoreboard_unavailable')
     } catch (err) {
-      throw new AnalysisError(`OCR cannot initialize: ${(err as Error).message}`, 'scoreboard_scan')
-    }
-
-    const intervalMs = cfg.analysis.ocr_interval_ms
-    logger.log(`Streaming scoreboard frames every ${intervalMs}ms (ROI ${JSON.stringify(roi)})`)
-    const coarse = await ocrVideoFrames({
-      worker,
-      inputPath,
-      start: 0,
-      end: media.durationSeconds,
-      intervalMs,
-      roi,
-      videoWidth: media.width,
-      videoHeight: media.height,
-      cfg,
-      signal,
-      onProgress: (done, total) => stage('scoreboard_scan', 'running', done / total)
-    })
-    ocrSamples = coarse.samples
-    videoDecoder = coarse.decoder
-    hardwareDecodeFallback = coarse.hardwareDecodeFallback
-    logger.log(
-      `Streamed ${ocrSamples.length} frames: neural=${coarse.inferredFrames}, ` +
-        `reused=${coarse.reusedFrames}, decoder=${videoDecoder}` +
-        (hardwareDecodeFallback ? ' (hardware fallback)' : '')
-    )
-    logger.log(`OCR complete: ${ocrSamples.filter((s) => s.ok).length}/${ocrSamples.length} readable samples`)
-    const ocrProviders = countValues(ocrSamples.map((s) => s.provider ?? 'unknown'))
-    const ocrEngines = countValues(ocrSamples.map((s) => s.engine ?? 'unknown'))
-    const ocrInferenceSeconds = ocrSamples.reduce((sum, s) => sum + (s.inference_seconds ?? 0), 0)
-    logger.log(
-      `OCR backend: engines=${JSON.stringify(ocrEngines)}, providers=${JSON.stringify(ocrProviders)}, ` +
-        `inference=${ocrInferenceSeconds.toFixed(2)}s`
-    )
-    for (const s of ocrSamples) {
-      if (s.ok) logger.log(`OCR ${scoreToString(s.score!)} (conf=${s.confidence.toFixed(2)})`, s.timestamp)
+      check()
+      degraded.push('scoreboard_unavailable')
+      logger.warn(String(err))
+      if (!worker.isRunning) worker = null
     }
     stage('scoreboard_scan', 'complete', 1)
 
@@ -217,7 +225,8 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
         await extractAnalysisAudio(inputPath, wavPath, cfg.audio.sample_rate, signal)
         const pcm = await readWavPcm(wavPath, signal)
         const analysis = analyzePcm(pcm, cfg.audio, signal)
-        audioWindows = analysis.windows
+        audioWindows = analysis.timingWindows
+        rawWindows = analysis.windows
         audioEvents = analysis.events
         logger.log(`Audio: ${audioWindows.length} windows, ${audioEvents.length} spikes`)
         for (const e of audioEvents) {
@@ -234,6 +243,10 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
       degraded.push('audio_analysis_skipped')
       logger.warn('Audio analysis disabled or unavailable; continuing OCR-only')
       stage('audio_analysis', 'skipped')
+    }
+
+    if (degraded.includes('scoreboard_unavailable') && !audioWindows.length) {
+      throw new AnalysisError('Nie można odczytać wyniku ani przeanalizować dźwięku.', 'build_events')
     }
 
     // ---- stage: build events ---------------------------------------------
@@ -255,6 +268,7 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
       videoDecoder,
       countFineScan: () => fineScanWindows++
     })
+    rankHighlights(events, rawWindows, cfg.audio.rms_window_ms, cfg.clips.max_clip_seconds, baselineTime)
     logger.log(`Built ${events.filter((e) => e.type === 'GOAL').length} goal events`)
     stage('build_events', 'complete')
 
@@ -349,6 +363,7 @@ export async function runAnalysis(opts: AnalyzeOptions): Promise<AnalysisResult>
       fine_scan_windows: fineScanWindows,
       audio_spikes_detected: audioEvents.length,
       score_changes_detected: events.filter((e) => e.signals.score_change).length,
+      interesting_events_created: events.filter(e => e.type === 'UNKNOWN_INTERESTING').length,
       goal_events_created: events.filter((e) => e.type === 'GOAL').length,
       clips_created: events.filter((e) => e.clip).length,
       vertical_clips_created: events.filter((e) => e.clip_vertical).length,
@@ -484,8 +499,8 @@ interface BuildEventsContext {
   audioEvents: Array<{ timestamp: number; deltaDb: number }>
   duration: number
   logger: AnalysisLogger
-  worker: PythonWorker
-  roi: Roi
+  worker: PythonWorker | null
+  roi?: Roi
   mediaSize: { width: number; height: number }
   tempDir: string
   inputPath: string
@@ -516,12 +531,20 @@ async function buildEvents(ctx: BuildEventsContext): Promise<DetectedEvent[]> {
 
   // Fine scans: refine timing of valid changes, resolve suspicious ones (PRD 11.2).
   const finalChanges: ScoreChange[] = []
-  for (const change of coarse.changes) {
+  let pending = [...coarse.changes]
+  while (pending.length) {
+    const change = pending.shift()!
     ctx.signal?.throwIfAborted()
-    if (change.validation === 'invalid') continue
+    if (!ctx.worker || !ctx.roi || change.validation === 'invalid') continue
+    if (!cfg.analysis.refine_change_times && change.validation === 'valid') {
+      finalChanges.push(change)
+      continue
+    }
 
     const margin = cfg.analysis.fine_scan_margin_seconds
-    const fineStart = Math.max(0, change.changeTime - margin)
+    const previous = ctx.ocrSamples.findLast(s => s.timestamp < change.changeTime && s.ok && sameScore(s.score, change.from))
+    const gapStart = previous?.timestamp ?? change.changeTime
+    const fineStart = Math.max(0, Math.max(gapStart, change.changeTime - 120) - margin)
     const fineEnd = Math.min(ctx.duration, change.confirmedAt + margin)
 
     let fineSamples: OCRSample[] = []
@@ -554,11 +577,17 @@ async function buildEvents(ctx: BuildEventsContext): Promise<DetectedEvent[]> {
     if (change.validation === 'suspicious') {
       const resolved = resolveSuspiciousChange(change, fineSamples, ocrCfg, logger)
       finalChanges.push(...resolved)
+      if (resolved.length) {
+        // The provisional jump never advanced the coarse state. Replay the
+        // remaining observations from the last independently verified score.
+        pending = detectScoreChanges(ctx.ocrSamples.filter(s => s.timestamp > change.confirmedAt),
+          ocrCfg, { initialBaseline: change.to }).changes
+      }
       continue
     }
 
     // Valid change: refine the change time using the fine samples.
-    if (cfg.analysis.refine_change_times && fineSamples.length > 0) {
+    if (fineSamples.length > 0) {
       const refinedTime = refineChangeTime(change, fineSamples, ocrCfg)
       if (refinedTime !== null) {
         logger.log(
@@ -576,56 +605,68 @@ async function buildEvents(ctx: BuildEventsContext): Promise<DetectedEvent[]> {
     finalChanges.push(change)
   }
 
-  // Merge fine-scan OCR samples into the signal stream so audio-only clusters
-  // near changes are already covered by the audio analysis instead.
+  return assembleEvents(finalChanges, ctx)
+}
 
+export function assembleEvents(finalChanges: ScoreChange[],
+  ctx: Pick<BuildEventsContext, 'cfg' | 'logger' | 'ocrSamples' | 'audioWindows' | 'audioEvents' | 'duration'>
+): DetectedEvent[] {
+  const { cfg, logger } = ctx
+  // Estimate times first so a delayed scoreboard cannot swallow unrelated
+  // actions during the entire lookback. Never reuse an earlier goal's roar.
+  const timings = new Map<number, ReturnType<typeof estimateEventTime>>()
+  let previousChange = -Infinity
+  for (const change of finalChanges) {
+    const lastVisible = ctx.ocrSamples.findLast(s => s.ok && s.timestamp < change.changeTime &&
+      sameScore(s.score, change.from))?.timestamp ?? change.changeTime
+    const lookback = Math.max(cfg.goal_detection.audio_lookback_seconds,
+      Math.min(120, change.changeTime - lastVisible + cfg.goal_detection.fallback_offset_seconds))
+    const timing = estimateEventTime(change.changeTime,
+      ctx.audioWindows.filter(w => w.timestamp > previousChange),
+      { ...cfg.goal_detection, audio_lookback_seconds: lookback }, ctx.duration, cfg.audio.silence_floor_db)
+    timing.eventTime = Math.max(timing.eventTime, previousChange)
+    timings.set(change.changeTime, timing)
+    previousChange = change.changeTime
+  }
   const signals: DetectionSignal[] = collectSignals({
-    scoreChanges: finalChanges.map((c) => ({
-      from: c.from,
-      to: c.to,
-      changeTime: c.changeTime,
-      validation: c.validation
-    })),
+    scoreChanges: finalChanges,
     audioEvents: ctx.audioEvents
   })
-
+  for (const signal of signals) {
+    if (signal.type !== 'score_change') continue
+    signal.payload.change_time = signal.timestamp
+    const timing = timings.get(signal.timestamp)!
+    signal.timestamp = timing.eventTime
+    if (!timing.usedFallback) signal.payload.peak_delta_db = timing.peak?.deltaDb
+  }
+  signals.sort((a,b) => a.timestamp - b.timestamp)
   const clusters = clusterSignals(signals, cfg.analysis.event_window_seconds)
   logger.log(`Aggregated ${signals.length} signals into ${clusters.length} clusters`)
 
   const events: DetectedEvent[] = []
-  let index = 1
   for (const cluster of clusters) {
     const agg = classifyCluster(cluster, cfg)
     if (!agg) continue
 
     if (agg.type !== 'GOAL') {
-      logger.log(
-        `EVENT UNKNOWN_INTERESTING at ${cluster.start.toFixed(2)}s ` +
-          `(no score change; not clipping)`
-      )
+      const strongest = cluster.signals.reduce((a,b) =>
+        Number(b.payload.delta_db) > Number(a.payload.delta_db) ? b : a)
+      events.push({ id: '', type: agg.type, event_time: strongest.timestamp,
+        confidence: agg.confidence, signals: agg.signals })
+      logger.log(`EVENT UNKNOWN_INTERESTING`, strongest.timestamp)
       continue
     }
 
-    const timing = estimateEventTime(
-      agg.detectedFromScoreChange ?? cluster.start,
-      ctx.audioWindows,
-      cfg.goal_detection,
-      ctx.duration,
-      cfg.audio.silence_floor_db
-    )
-
-    const signalsOut: EventSignals = { ...agg.signals }
-    if (timing.peak) signalsOut.audio_delta_db = Number(timing.peak.deltaDb.toFixed(2))
-
+    const timing = timings.get(agg.detectedFromScoreChange!)!
     const event: DetectedEvent = {
-      id: `event_${String(index).padStart(4, '0')}`,
+      id: '',
       type: 'GOAL',
       event_time: Number(timing.eventTime.toFixed(3)),
       detected_from_score_change: Number((agg.detectedFromScoreChange ?? cluster.start).toFixed(3)),
       confidence: agg.confidence,
       score_before: agg.scoreBefore,
       score_after: agg.scoreAfter,
-      signals: signalsOut
+      signals: agg.signals
     }
     events.push(event)
     logger.log(
@@ -634,11 +675,10 @@ async function buildEvents(ctx: BuildEventsContext): Promise<DetectedEvent[]> {
         `score ${event.score_before} -> ${event.score_after}`,
       event.event_time
     )
-    index++
   }
 
   // Re-number after dedup to keep ids contiguous.
-  const deduped = dedupeGoalEvents(events, cfg.goal_detection.dedup_seconds)
+  const deduped = dedupeGoalEvents(events.sort((a,b) => a.event_time - b.event_time), cfg.goal_detection.dedup_seconds)
   return deduped.map((e, i) => ({ ...e, id: `event_${String(i + 1).padStart(4, '0')}` }))
 }
 
@@ -651,7 +691,7 @@ function refineChangeTime(
   fineSamples: OCRSample[],
   ocrCfg: AppConfig['ocr']
 ): number | null {
-  const sorted = fineSamples.filter((s) => s.ok && s.score).sort((a, b) => a.timestamp - b.timestamp)
+  const sorted = fineSamples.filter((s) => s.ok && !s.reused && s.score).sort((a, b) => a.timestamp - b.timestamp)
   for (let i = 0; i < sorted.length; i++) {
     if (!sameScore(sorted[i].score, change.to)) continue
     // Require the new score to be stable here.
@@ -669,7 +709,7 @@ function refineChangeTime(
 /**
  * Resolve a suspicious (multi-step) transition using fine-scan samples,
  * seeded with the change's starting score. Returns the resolved chain, or
- * the original change when the fine scan cannot improve it.
+ * nothing unless every step is confirmed.
  */
 function resolveSuspiciousChange(
   change: ScoreChange,
@@ -680,18 +720,18 @@ function resolveSuspiciousChange(
   if (fineSamples.length === 0) {
     logger.warn(
       `SUSPICIOUS transition ${scoreToString(change.from)} -> ${scoreToString(change.to)} ` +
-        `kept as single change (fine scan unavailable)`
+        `ignored (fine scan unavailable)`
     )
-    return [change]
+    return []
   }
   const result = detectScoreChanges(fineSamples, ocrCfg, { initialBaseline: change.from })
-  const chain = result.changes.filter((c) => c.validation === 'valid' || c.validation === 'suspicious')
-  if (chain.length === 0) {
+  const chain = result.changes.filter((c) => c.validation === 'valid')
+  if (!sameScore(chain.at(-1)?.to, change.to)) {
     logger.warn(
       `SUSPICIOUS transition ${scoreToString(change.from)} -> ${scoreToString(change.to)} ` +
-        `kept as single change (fine scan found no valid chain)`
+        `ignored (fine scan found no valid chain)`
     )
-    return [change]
+    return []
   }
   for (const c of chain) {
     logger.log(

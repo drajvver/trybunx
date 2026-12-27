@@ -28,7 +28,7 @@ export interface ClipHunterApi {
   getFrameImage: (path: string, timestamp: number) => Promise<FrameImage | null>
   startJob: (params: {
     inputPath: string
-    roi: Roi
+    roi?: Roi
     configOverrides?: Record<string, unknown>
   }) => Promise<AnalysisJob>
   cancelJob: () => Promise<boolean>

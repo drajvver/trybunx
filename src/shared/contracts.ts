@@ -126,6 +126,7 @@ export interface DetectedEvent {
   event_time: number
   /** Time of the scoreboard change that produced this event, if any. */
   detected_from_score_change?: number
+  interest_rank?: number
   confidence: number
   score_before?: string
   score_after?: string
@@ -193,6 +194,7 @@ export interface AnalysisMetadata {
   fine_scan_windows: number
   audio_spikes_detected: number
   score_changes_detected: number
+  interesting_events_created?: number
   goal_events_created: number
   clips_created: number
   /** 9:16 vertical twins cut alongside the horizontal clips. */

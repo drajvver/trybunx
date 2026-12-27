@@ -56,7 +56,7 @@ export class JobManager {
     return this.active?.job ?? null
   }
 
-  start(inputPath: string, roi: Roi, configOverrides?: Record<string, unknown>): AnalysisJob {
+  start(inputPath: string, roi?: Roi, configOverrides?: Record<string, unknown>): AnalysisJob {
     if (this.active && (this.active.job.status === 'running' || this.active.job.status === 'queued')) {
       throw new Error('Analiza jest już uruchomiona. Najpierw ją anuluj.')
     }
@@ -143,7 +143,7 @@ export function registerJobIpc(win: BrowserWindow): JobManager {
 
   ipcMain.handle(
     'job:start',
-    (_e, params: { inputPath: string; roi: Roi; configOverrides?: Record<string, unknown> }) =>
+    (_e, params: { inputPath: string; roi?: Roi; configOverrides?: Record<string, unknown> }) =>
       manager.start(params.inputPath, params.roi, params.configOverrides)
   )
 

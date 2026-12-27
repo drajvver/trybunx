@@ -97,3 +97,9 @@ describe('clip window computation (PRD 23)', () => {
     expect(w.end - w.start).toBeLessThanOrEqual(30)
   })
 })
+
+it('does not pull a goal back to a separate earlier reaction within 1 dB', () => {
+  const windows = [win(20, -14, 11), win(40, -13.5, 12)]
+  const result = estimateEventTime(56, windows, { ...GD, audio_lookback_seconds: 45 }, 100)
+  expect(result.eventTime).toBe(40)
+})

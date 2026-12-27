@@ -42,20 +42,34 @@ export interface SignalCluster {
   signals: DetectionSignal[]
 }
 
-/** Cluster signals by timestamp with a maximum gap (PRD section 19). */
+/** Anchor every transition independently. Audio may support only one goal. */
 export function clusterSignals(signals: DetectionSignal[], windowSeconds: number): SignalCluster[] {
-  const clusters: SignalCluster[] = []
-  let current: SignalCluster | null = null
-  for (const s of signals) {
-    if (!current || s.timestamp - current.end > windowSeconds) {
-      current = { start: s.timestamp, end: s.timestamp, signals: [s] }
-      clusters.push(current)
+  const anchors = signals.filter(s => s.type === 'score_change').map(s => ({
+    start: s.timestamp, end: s.timestamp, signals: [s]
+  }))
+  const other: SignalCluster[] = []
+  for (const signal of signals) {
+    if (signal.type === 'score_change') continue
+    let anchor: SignalCluster | undefined
+    let nearest = windowSeconds
+    for (const candidate of anchors) {
+      const distance = Math.abs(candidate.signals[0].timestamp - signal.timestamp)
+      if (distance <= nearest) {
+        anchor = candidate
+        nearest = distance
+      }
+    }
+    const last = other.at(-1)
+    const group = anchor ?? (last && signal.timestamp - last.start <= windowSeconds ? last : null)
+    if (!group) {
+      other.push({ start: signal.timestamp, end: signal.timestamp, signals: [signal] })
     } else {
-      current.end = s.timestamp
-      current.signals.push(s)
+      group.start = Math.min(group.start, signal.timestamp)
+      group.end = Math.max(group.end, signal.timestamp)
+      group.signals.push(signal)
     }
   }
-  return clusters
+  return [...anchors, ...other].sort((a,b) => a.start - b.start)
 }
 
 export interface AggregationEvent {
@@ -75,29 +89,30 @@ export function classifyCluster(cluster: SignalCluster, cfg: AppConfig): Aggrega
   const keywordSignals = cluster.signals.filter((s) => s.type === 'keyword')
 
   if (scoreSignal) {
-    const bestDelta = audioSignals.length
+    if (scoreSignal.payload.validation !== 'valid') return null
+    const peak = scoreSignal.payload.peak_delta_db
+    const bestDelta = typeof peak === 'number' ? peak : audioSignals.length
       ? Math.max(...audioSignals.map((s) => s.payload.delta_db as number))
       : undefined
     const w = cfg.goal_detection.confidence_weights
     let confidence = w.score_change
-    if (audioSignals.length > 0) confidence += w.audio_spike
-    if (audioSignals.length > 0 && w.agreeing_signals) confidence += w.agreeing_signals
+    if (bestDelta !== undefined) confidence += w.audio_spike
+    if (bestDelta !== undefined && w.agreeing_signals) confidence += w.agreeing_signals
     if (keywordSignals.length > 0) confidence += w.keyword
     const validation = scoreSignal.payload.validation as string
-    if (validation !== 'valid') confidence -= 0.1
 
     return {
       type: 'GOAL',
       confidence: Number(Math.max(0.01, Math.min(0.99, confidence)).toFixed(3)),
       signals: {
         score_change: true,
-        audio_spike: audioSignals.length > 0,
+        audio_spike: bestDelta !== undefined,
         audio_delta_db: bestDelta !== undefined ? Number(bestDelta.toFixed(2)) : undefined,
         keyword_goal: keywordSignals.length > 0
       },
       scoreBefore: scoreSignal.payload.score_before as string,
       scoreAfter: scoreSignal.payload.score_after as string,
-      detectedFromScoreChange: scoreSignal.timestamp,
+      detectedFromScoreChange: Number(scoreSignal.payload.change_time ?? scoreSignal.timestamp),
       changeValidation: validation
     }
   }
